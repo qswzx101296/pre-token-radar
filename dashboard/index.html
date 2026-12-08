@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pre-Token Radar — which launch is worth farming next</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark" aria-hidden="true"><span class="ring r1"></span><span class="ring r2"></span><span class="dot"></span><span class="sweep"></span></div>
+    <div>
+      <h1>Pre-Token Radar</h1>
+      <p class="tag">Protocols that record no token yet, ranked by what a launch would be worth — each with the steps to farm it.</p>
+    </div>
+  </div>
+  <div class="stats" id="stats"></div>
+</header>
+
+<section class="panel early-panel" id="earlyPanel">
+  <div class="panel-head">
+    <h2>Early signals <span class="sub">below the watchlist floor, moving now</span></h2>
+    <button class="ghost" id="earlyToggle" type="button">Show on board</button>
+  </div>
+  <div class="early-grid" id="earlyGrid"></div>
+</section>
+
+<section class="panel board-panel">
+  <div class="controls">
+    <label class="ctl search"><span>Search</span><input id="q" type="search" placeholder="Name or slug…"></label>
+    <label class="ctl"><span>Category</span><select id="cat"></select></label>
+    <label class="ctl"><span>Chain</span><select id="chain"></select></label>
+    <label class="ctl"><span>Min TVL</span>
+      <select id="mintvl">
+        <option value="0">Any</option><option value="10000000">$10M+</option>
+        <option value="50000000">$50M+ (floor)</option><option value="250000000">$250M+</option>
+        <option value="1000000000">$1B+</option>
+      </select></label>
+    <label class="ctl check"><input id="growers" type="checkbox"><span>Growers only (7d &gt; 0)</span></label>
+    <label class="ctl check"><input id="earlyOnly" type="checkbox"><span>Early signals only</span></label>
+    <span class="count" id="count"></span>
+  </div>
+  <div class="tablewrap">
+    <table id="board">
+      <thead><tr>
+        <th data-sort="rank" class="num sorted">Rank</th>
+        <th data-sort="name">Protocol</th>
+        <th data-sort="category">Category</th>
+        <th>Chains</th>
+        <th data-sort="tvl_usd" class="num">TVL</th>
+        <th data-sort="change_7d" class="num">7d</th>
+        <th data-sort="age_days" class="num">Age</th>
+        <th data-sort="peer_multiple" class="num">Peer ×</th>
+        <th data-sort="implied_value_usd" class="num">Implied launch value</th>
+        <th>Signal</th>
+      </tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+  <p class="hint">Click a row for the model breakdown and its farm plan. Click a column head to sort.</p>
+</section>
+
+<aside class="detail" id="detail" hidden>
+  <button class="close" id="detailClose" type="button" aria-label="Close detail">×</button>
+  <div id="detailBody"></div>
+</aside>
+<div class="scrim" id="scrim" hidden></div>
+
+<section class="panel method">
+  <h2>How the price is built <span class="sub">radar-2, from the snapshot's own figures</span></h2>
+  <div class="formula">implied value = TVL × peer multiple × growth × maturity × chain reach</div>
+  <div class="method-grid">
+    <div>
+      <h3>Peer multiple</h3>
+      <p>The market's own price for a token like this one: the median market-cap-to-TVL ratio of live-token protocols in the same category, shrunk toward the global median when a category has few peers. Live tokens are evidence, never ranked.</p>
+      <h3>Growth</h3>
+      <p>Seven-day TVL change through a tanh curve, so a hot week lifts the price and a freak spike cannot run away with it. Missing data prices as flat, and the row says so.</p>
+    </div>
+    <div>
+      <h3>Maturity</h3>
+      <p>How long the protocol has run with no token recorded. Older, still-unlaunched protocols price nearer their peers; the curve flattens after about two years.</p>
+      <h3>Chain reach</h3>
+      <p>Each extra chain adds 3%, capped at six: a wider footprint means more wallets already in place when a launch comes.</p>
+    </div>
+    <div>
+      <h3>What the board covers</h3>
+      <p id="coverageNote"></p>
+      <h3>Reading the price</h3>
+      <p>An implied value is what a token would be worth if the record stayed as it is — a ranking device, not a promise that a token comes. Confidence dots mark how deep the peer evidence is.</p>
+    </div>
+  </div>
+  <h3 class="peer-title">Peer evidence by category</h3>
+  <div class="peerwrap"><table id="peers"><thead><tr><th>Category</th><th class="num">Live peers</th><th class="num">Median mcap/TVL</th><th class="num">Multiple used</th></tr></thead><tbody id="peerBody"></tbody></table></div>
+</section>
+
+<section class="panel live">
+  <h2>Already trading <span class="sub">the market's own values — shown apart, never ranked</span></h2>
+  <div class="peerwrap"><table id="live"><thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">mcap/TVL</th><th class="num">7d</th></tr></thead><tbody id="liveBody"></tbody></table></div>
+</section>
+
+<footer>
+  <p id="footNote"></p>
+  <p>Farm plans are activity checklists, not financial advice. Use one wallet honestly, claim only from links the protocol itself publishes, and never pay to claim.</p>
+</footer>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
