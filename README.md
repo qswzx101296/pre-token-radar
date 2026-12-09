@@ -10,7 +10,7 @@ a program that reads a sealed DefiLlama snapshot, finds the protocols
 that record no token yet, ranks them by what a launch would be worth,
 and writes a web dashboard with a farm plan for each one.
 
-## The model (radar-2)
+## The model (radar-3)
 
 Implied value comes only from the snapshot's own figures:
 
@@ -22,7 +22,9 @@ implied = TVL × peer multiple × growth × maturity × chain reach
   the median market-cap-to-TVL ratio of live-token protocols in the same
   category (winsorised, shrunk toward the global median when a category
   has few peers). Protocols whose token already trades are evidence,
-  never ranked.
+  never ranked. Every price also carries the band its peer evidence
+  supports: the same product at the peers' 25th and 75th percentile
+  multiples, so a tight ranking and a wide-open one read differently.
 - **Growth** — the 7-day TVL change through a tanh curve, so momentum
   counts and freak spikes cannot run away with the price.
 - **Maturity** — how long the protocol has run with no token recorded.
@@ -30,9 +32,11 @@ implied = TVL × peer multiple × growth × maturity × chain reach
 
 The board covers all 40 watchlist protocols and adds the strongest
 pre-token protocols below the $50M floor, flagging early signals
-(fast-growing, newly tracked, near the floor). Every row carries a
-seven-step farm plan derived from its category, chains, TVL and age,
-each step with a cost and a time.
+(fast-growing, newly tracked, near the floor; the strip shows one per
+category). Every row carries a seven-step farm plan derived from its
+category, chains, TVL and age, each step with a cost and a time. Pin
+any two or three rows to compare them side by side on the model's own
+terms: price, peer range, multipliers, confidence and farm entry cost.
 
 ## Layout
 
