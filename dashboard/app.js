@@ -1,6 +1,7 @@
 // Pre-Token Radar dashboard: renders window.RADAR (written by main.ts into ../data.js).
 // No network, no framework. State lives in the URL hash so a view can be linked or captured:
 //   #detail=<slug>            open a protocol's detail view
+//   #compare=<slug>,<slug>    compare two or three protocols side by side
 //   #cat=Dexs&growers=1       a filtered board
 //   #sort=tvl_usd&dir=-1      a sorted board
 (function () {
@@ -40,8 +41,17 @@
     'Snapshot: ' + D.source + '. Model ' + D.model_version + ': peer multiples are medians of the snapshot\'s own live-token protocols (global median ' +
     D.global_multiple.toFixed(2) + '× TVL). A protocol "records no token" in DefiLlama\'s record; that is not proof none exists.';
 
-  // Early signals: below-floor rows with a reason to look now, strongest first.
-  var early = rows.filter(function (r) { return r.early_signal; }).slice(0, 5);
+  // Early signals: below-floor rows with a reason to look now, strongest first, one per
+  // category so the strip shows five different corners of the market, not one crowded trade.
+  var early = [];
+  var earlyCats = {};
+  rows.forEach(function (r) {
+    if (!r.early_signal || early.length >= 5) return;
+    var c = r.category || 'Uncategorized';
+    if (earlyCats[c]) return;
+    earlyCats[c] = 1;
+    early.push(r);
+  });
   document.getElementById('earlyGrid').innerHTML = early.length ? early.map(function (r) {
     return '<button class="early-card" data-slug="' + esc(r.slug) + '"><span class="nm">#' + r.rank + ' ' + esc(r.name) + '</span>' +
       '<div class="why">' + esc(r.early_signal) + '</div>' +
@@ -59,6 +69,7 @@
   }
 
   var state = { q: '', cat: '', chain: '', mintvl: 0, growers: false, earlyOnly: false, sort: 'rank', dir: 1 };
+  var pinned = [];
   function applyHash() {
     var h = {};
     location.hash.replace(/^#/, '').split('&').forEach(function (kv) { var p = kv.split('='); if (p[0]) h[p[0]] = decodeURIComponent(p[1] || ''); });
@@ -68,6 +79,11 @@
     if (h.early) { state.earlyOnly = true; document.getElementById('earlyOnly').checked = true; }
     if (h.sort) { state.sort = h.sort; state.dir = h.dir === '-1' ? -1 : 1; }
     if (h.detail && bySlug[h.detail]) openDetail(bySlug[h.detail]);
+    if (h.compare) {
+      var picks = h.compare.split(',').map(function (s) { return bySlug[s.trim()]; }).filter(Boolean).slice(0, 3);
+      picks.forEach(function (r) { if (pinned.indexOf(r.slug) < 0) pinned.push(r.slug); });
+      if (picks.length >= 2) openCompare();
+    }
   }
 
   function filtered() {
@@ -109,8 +125,8 @@
         '<td class="num">' + chg + '</td>' +
         '<td class="num">' + ageText(r.age_days) + '</td>' +
         '<td class="num">' + r.peer_multiple.toFixed(2) + '×</td>' +
-        '<td class="num bar"><span>' + money(r.implied_value_usd) + '</span><div class="track"><i style="width:' + w + '%"></i></div></td>' +
-        '<td>' + sig + '</td></tr>';
+        '<td class="num bar"><span>' + money(r.implied_value_usd) + '</span><div class="track"><i style="width:' + w + '%"></i></div><div class="band">' + money(r.implied_low_usd) + '–' + money(r.implied_high_usd) + '</div></td>' +
+        '<td>' + sig + ' <button class="pinbtn' + (pinned.indexOf(r.slug) >= 0 ? ' on' : '') + '" data-pin="' + esc(r.slug) + '" type="button" title="Pin to compare">' + (pinned.indexOf(r.slug) >= 0 ? 'pinned' : '+ compare') + '</button></td></tr>';
     }).join('') || '<tr><td colspan="10">No protocol matches these filters. Loosen one and the board comes back.</td></tr>';
   }
 
@@ -136,6 +152,7 @@
     document.getElementById('detailBody').innerHTML =
       '<h2>#' + r.rank + ' ' + esc(r.name) + '</h2><div class="slug">' + esc(r.slug) + ' · ' + esc(r.category || 'Uncategorized') + (r.watchlist ? ' · watchlist' : ' · early, below the floor') + '</div>' +
       '<div class="bigval">' + money(r.implied_value_usd) + ' <small>implied launch value</small></div>' +
+      '<p class="bandline">Peer range ' + money(r.implied_low_usd) + '–' + money(r.implied_high_usd) + ' at the peer interquartile multiples (×' + r.peer_low_multiple.toFixed(3) + '–×' + r.peer_high_multiple.toFixed(3) + '), same growth, maturity and chain multipliers.</p>' +
       (r.early_signal ? '<p><span class="chip warn">early signal</span> ' + esc(r.early_signal) + '</p>' : '') +
       '<div class="kv">' +
       kv('TVL', money(r.tvl_usd)) + kv('7-day change', pct(r.change_7d)) +
@@ -145,6 +162,7 @@
       '<h3>Why this price</h3>' + breakdown(r) +
       '<h3>Farm plan</h3><ol class="steps">' + steps + '</ol>' +
       '<button class="copybtn" id="copyPlan" type="button">Copy farm plan</button>';
+    document.getElementById('detail').classList.remove('wide');
     document.getElementById('detail').hidden = false;
     document.getElementById('scrim').hidden = false;
     document.getElementById('copyPlan').addEventListener('click', function () {
@@ -156,9 +174,77 @@
   function kv(k, v) { return '<div><span>' + esc(k) + '</span><b>' + esc(v) + '</b></div>'; }
   function closeDetail() { document.getElementById('detail').hidden = true; document.getElementById('scrim').hidden = true; }
 
+  // Compare: pin up to three protocols and read them side by side on the model's own terms.
+  function farmSummary(r) {
+    var capital = '', hold = '';
+    r.farm_steps.forEach(function (s) {
+      var cm = s.match(/\$(\d+) of capital/);
+      if (!capital && cm) capital = '$' + cm[1] + ' capital';
+      var hm = s.match(/Time: (\d+ days)\.$/);
+      if (hm) hold = 'hold ' + hm[1];
+    });
+    return (capital || 'see plan') + (hold ? ' · ' + hold : '');
+  }
+  function renderTray() {
+    var tray = document.getElementById('compareTray');
+    if (!pinned.length) { tray.hidden = true; tray.innerHTML = ''; return; }
+    tray.hidden = false;
+    tray.innerHTML = '<span class="traylabel">Compare</span>' + pinned.map(function (s) {
+      return '<span class="traychip">#' + bySlug[s].rank + ' ' + esc(bySlug[s].name) + ' <button type="button" data-unpin="' + esc(s) + '" aria-label="Remove">×</button></span>';
+    }).join('') + (pinned.length >= 2 ? '<button class="copybtn" id="openCompare" type="button">Compare side by side</button>' : '<span class="trayhint">pin one more to compare</span>');
+    var btn = document.getElementById('openCompare');
+    if (btn) btn.addEventListener('click', openCompare);
+  }
+  function openCompare() {
+    var picks = pinned.map(function (s) { return bySlug[s]; }).filter(Boolean).slice(0, 3);
+    if (picks.length < 2) return;
+    function line(label, fn) {
+      return '<tr><th>' + esc(label) + '</th>' + picks.map(function (r) { return '<td>' + fn(r) + '</td>'; }).join('') + '</tr>';
+    }
+    document.getElementById('detailBody').innerHTML =
+      '<h2>Side by side</h2><div class="slug">Same model, same snapshot: what separates these prices.</div>' +
+      '<table class="compare"><thead><tr><th></th>' + picks.map(function (r) { return '<th>#' + r.rank + ' ' + esc(r.name) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      line('Implied value', function (r) { return '<b>' + money(r.implied_value_usd) + '</b>'; }) +
+      line('Peer range', function (r) { return money(r.implied_low_usd) + '–' + money(r.implied_high_usd); }) +
+      line('TVL', function (r) { return money(r.tvl_usd); }) +
+      line('7-day change', function (r) { return pct(r.change_7d); }) +
+      line('Age, no token', function (r) { return ageText(r.age_days); }) +
+      line('Category', function (r) { return esc(r.category || 'Uncategorized'); }) +
+      line('Peer multiple', function (r) { return '×' + r.peer_multiple.toFixed(3) + ' (' + r.peer_peers + ' peers)'; }) +
+      line('Growth ×', function (r) { return '×' + r.growth_multiplier.toFixed(3); }) +
+      line('Maturity ×', function (r) { return '×' + r.maturity_multiplier.toFixed(3); }) +
+      line('Chain ×', function (r) { return '×' + r.chain_multiplier.toFixed(3); }) +
+      line('Confidence', function (r) { return r.confidence; }) +
+      line('Farm entry', function (r) { return esc(farmSummary(r)); }) +
+      '</tbody></table>' +
+      '<p style="font-size:12.5px">The range is the peer interquartile band at each protocol\'s own multipliers: where the ranking is tight, the bands overlap and the farm cost decides; where they do not overlap, the peer evidence separates them.</p>';
+    document.getElementById('detail').classList.add('wide');
+    document.getElementById('detail').hidden = false;
+    document.getElementById('scrim').hidden = false;
+  }
+
   document.getElementById('tbody').addEventListener('click', function (e) {
+    var pin = e.target.closest('[data-pin]');
+    if (pin) {
+      var slug = pin.dataset.pin;
+      var at = pinned.indexOf(slug);
+      if (at >= 0) pinned.splice(at, 1);
+      else if (pinned.length < 3) pinned.push(slug);
+      renderTray();
+      render();
+      return;
+    }
     var tr = e.target.closest('tr[data-slug]');
     if (tr && bySlug[tr.dataset.slug]) openDetail(bySlug[tr.dataset.slug]);
+  });
+  document.getElementById('compareTray').addEventListener('click', function (e) {
+    var un = e.target.closest('[data-unpin]');
+    if (un) {
+      var at = pinned.indexOf(un.dataset.unpin);
+      if (at >= 0) pinned.splice(at, 1);
+      renderTray();
+      render();
+    }
   });
   document.getElementById('earlyGrid').addEventListener('click', function (e) {
     var b = e.target.closest('[data-slug]');
@@ -187,7 +273,7 @@
 
   // Peer evidence and the live set: the market's own values, kept apart from the ranking.
   document.getElementById('peerBody').innerHTML = D.peers.map(function (p) {
-    return '<tr><td>' + esc(p.category) + '</td><td class="num">' + p.peers + '</td><td class="num">' + p.median_ratio.toFixed(3) + '×</td><td class="num">' + p.used_multiple.toFixed(3) + '×</td></tr>';
+    return '<tr><td>' + esc(p.category) + '</td><td class="num">' + p.peers + '</td><td class="num">' + p.median_ratio.toFixed(3) + '×</td><td class="num">' + p.used_multiple.toFixed(3) + '×</td><td class="num">' + p.low_multiple.toFixed(3) + '–' + p.high_multiple.toFixed(3) + '×</td></tr>';
   }).join('');
   document.getElementById('liveBody').innerHTML = D.live.map(function (r) {
     return '<tr><td><span class="pname">' + esc(r.name) + '</span></td><td>' + esc(r.category || 'Uncategorized') + '</td><td class="num">' + money(r.tvl_usd) + '</td><td class="num">' + money(r.mcap_usd) + '</td><td class="num">' + r.ratio.toFixed(2) + '×</td><td class="num">' + pct(r.change_7d) + '</td></tr>';

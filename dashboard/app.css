@@ -95,3 +95,23 @@ tbody tr.watch td:first-child{border-left:3px solid var(--teal)}
 .peerwrap{overflow:auto;border:1px solid var(--line);border-radius:12px;max-height:340px}
 footer{color:var(--faint);font-size:12.5px;padding:4px 2px}
 @media (max-width:760px){body{padding:16px 12px 30px}.bar{min-width:110px}.kv{grid-template-columns:1fr}}
+
+/* radar-3: value bands, compare pins and the side-by-side view */
+.band { font-size: 11px; color: #7d8aa0; margin-top: 2px; }
+.bandline { font-size: 12.5px; color: #9fb0c7; margin: 4px 0 10px; }
+.pinbtn { background: transparent; border: 1px solid #2a3a52; color: #8fb8ad; border-radius: 999px; font-size: 11px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+.pinbtn:hover { border-color: #2dd4bf; color: #2dd4bf; }
+.pinbtn.on { background: #123a35; border-color: #2dd4bf; color: #5eead4; }
+.tray { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px; border-top: 1px solid #1b2740; }
+.traylabel { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #7d8aa0; }
+.traychip { background: #16223a; border: 1px solid #2a3a52; border-radius: 999px; padding: 3px 6px 3px 10px; font-size: 12.5px; }
+.traychip button { background: transparent; border: 0; color: #8fb8ad; cursor: pointer; font-size: 13px; }
+.trayhint { font-size: 12px; color: #7d8aa0; }
+table.compare { width: 100%; border-collapse: collapse; font-size: 13px; margin: 12px 0; }
+table.compare th, table.compare td { border-bottom: 1px solid #1b2740; padding: 7px 8px; text-align: left; vertical-align: top; }
+table.compare thead th { color: #e6eefc; font-size: 14px; }
+table.compare tbody th { color: #7d8aa0; font-weight: 600; white-space: nowrap; }
+.detail.wide { width: min(880px, 96vw); }
+table.compare { table-layout: fixed; }
+table.compare td, table.compare th { overflow-wrap: break-word; }
+table.compare tbody th { width: 22%; }
