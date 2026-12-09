@@ -7,11 +7,13 @@
 // Implied value, from the snapshot's own figures only:
 //
 //   peer_multiple  = median(mcap_usd / tvl_usd) over live-token protocols in the same category,
-//                    shrunk toward the global median when the category has few peers
+//                    shrunk toward the global median when the category has few peers; the peer
+//                    interquartile range, shrunk the same way, gives each price a low/high band
 //   growth_mult    = 1 + 0.45 * tanh(clamp(change_7d, -80, 200) / 60)   (missing change: 1)
 //   maturity_mult  = 0.75 + 0.45 * (1 - exp(-age_days / 540))           (unknown age: 365)
 //   chain_mult     = 1 + 0.03 * min(chains - 1, 6)
 //   implied        = tvl_usd * peer_multiple * growth_mult * maturity_mult * chain_mult
+//   implied_low/high = the same product at the peer p25/p75 multiples
 //
 // No protocol name is special-cased: the same function scores every row, and every input is a
 // field of the snapshot. The board covers the whole watchlist (the floor) and adds the
@@ -40,7 +42,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** Model constants, stated in the dashboard's methodology panel. */
 export const MODEL = {
@@ -86,8 +88,12 @@ export interface BoardRow {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
+  implied_low_usd: number;
+  implied_high_usd: number;
   model: {
     peer_multiple: number;
+    peer_low_multiple: number;
+    peer_high_multiple: number;
     peer_peers: number;
     peer_basis: string;
     growth_pct: number;
@@ -111,7 +117,11 @@ export interface RadarRow {
   age_days: number | null;
   listed_at: string | null;
   implied_value_usd: number;
+  implied_low_usd: number;
+  implied_high_usd: number;
   peer_multiple: number;
+  peer_low_multiple: number;
+  peer_high_multiple: number;
   peer_peers: number;
   peer_basis: string;
   growth_multiplier: number;
@@ -134,12 +144,16 @@ export interface LiveRow {
   ratio: number;
 }
 
-/** One category's peer evidence: how many live peers and the median the model used. */
+/** One category's peer evidence: how many live peers, the median the model used, and the peer spread. */
 export interface PeerRow {
   category: string;
   peers: number;
   median_ratio: number;
   used_multiple: number;
+  p25_ratio: number;
+  p75_ratio: number;
+  low_multiple: number;
+  high_multiple: number;
 }
 
 export interface RadarData {
@@ -209,8 +223,20 @@ function median(values: number[]): number | null {
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
-/** Peer evidence: live-token mcap/TVL medians per category, shrunk toward the global median. */
-export function peerTable(snapshot: Snapshot): { global: number; byCategory: Map<string, PeerRow> } {
+/** A quantile of a non-empty list (linear interpolation), or null. */
+function quantile(values: number[], q: number): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const pos = q * (sorted.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return lo === hi ? sorted[lo]! : sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo);
+}
+
+/** Peer evidence: live-token mcap/TVL medians per category, shrunk toward the global median.
+ *  Each category also carries its interquartile spread, shrunk the same way, so every price
+ *  ships with the range its own peer evidence supports. */
+export function peerTable(snapshot: Snapshot): { global: number; globalLow: number; globalHigh: number; byCategory: Map<string, PeerRow> } {
   const ratiosByCategory = new Map<string, number[]>();
   const all: number[] = [];
   for (const p of snapshot.protocols) {
@@ -226,27 +252,45 @@ export function peerTable(snapshot: Snapshot): { global: number; byCategory: Map
     ratiosByCategory.set(key, list);
   }
   const global = clamp(median(all) ?? 0.25, MODEL.peer_min, MODEL.peer_max);
+  const globalLow = clamp(quantile(all, 0.25) ?? global, MODEL.peer_min, MODEL.peer_max);
+  const globalHigh = clamp(quantile(all, 0.75) ?? global, MODEL.peer_min, MODEL.peer_max);
+  const shrink = (n: number, value: number, toward: number): number =>
+    clamp((n * value + MODEL.peer_shrink_k * toward) / (n + MODEL.peer_shrink_k), MODEL.peer_min, MODEL.peer_max);
   const byCategory = new Map<string, PeerRow>();
   for (const [category, ratios] of ratiosByCategory) {
     const med = median(ratios) ?? global;
-    const used = clamp((ratios.length * med + MODEL.peer_shrink_k * global) / (ratios.length + MODEL.peer_shrink_k), MODEL.peer_min, MODEL.peer_max);
-    byCategory.set(category, { category, peers: ratios.length, median_ratio: round4(med), used_multiple: round4(used) });
+    const p25 = quantile(ratios, 0.25) ?? med;
+    const p75 = quantile(ratios, 0.75) ?? med;
+    byCategory.set(category, {
+      category,
+      peers: ratios.length,
+      median_ratio: round4(med),
+      used_multiple: round4(shrink(ratios.length, med, global)),
+      p25_ratio: round4(p25),
+      p75_ratio: round4(p75),
+      low_multiple: round4(shrink(ratios.length, p25, globalLow)),
+      high_multiple: round4(shrink(ratios.length, p75, globalHigh)),
+    });
   }
-  return { global: round4(global), byCategory };
+  return { global: round4(global), globalLow: round4(globalLow), globalHigh: round4(globalHigh), byCategory };
 }
 
-/** The peer multiple one protocol is priced at, and the evidence behind it. */
-function peerFor(p: SnapshotProtocol, table: { global: number; byCategory: Map<string, PeerRow> }): { multiple: number; peers: number; basis: string } {
+/** The peer multiple one protocol is priced at, the range around it, and the evidence behind both. */
+function peerFor(p: SnapshotProtocol, table: { global: number; globalLow: number; globalHigh: number; byCategory: Map<string, PeerRow> }): { multiple: number; low: number; high: number; peers: number; basis: string } {
   const key = p.category ?? 'Uncategorized';
   const row = table.byCategory.get(key);
-  if (row === undefined) return { multiple: table.global, peers: 0, basis: 'global median (no live peers in category)' };
-  return { multiple: row.used_multiple, peers: row.peers, basis: `${key} median of ${row.peers} live peers, shrunk to global` };
+  if (row === undefined) return { multiple: table.global, low: table.globalLow, high: table.globalHigh, peers: 0, basis: 'global median (no live peers in category)' };
+  return { multiple: row.used_multiple, low: row.low_multiple, high: row.high_multiple, peers: row.peers, basis: `${key} median of ${row.peers} live peers, shrunk to global` };
 }
 
 export interface Scored {
   p: SnapshotProtocol;
   implied: number;
+  impliedLow: number;
+  impliedHigh: number;
   peerMultiple: number;
+  peerLow: number;
+  peerHigh: number;
   peerPeers: number;
   peerBasis: string;
   growthPct: number;
@@ -256,8 +300,9 @@ export interface Scored {
   age: number | null;
 }
 
-/** Score one protocol under radar-2. */
-export function score(p: SnapshotProtocol, asOf: string, table: { global: number; byCategory: Map<string, PeerRow> }): Scored {
+/** Score one protocol under radar-3: the point price at the peer median, plus the band the
+ *  peer interquartile range supports at the same growth, maturity and chain multipliers. */
+export function score(p: SnapshotProtocol, asOf: string, table: { global: number; globalLow: number; globalHigh: number; byCategory: Map<string, PeerRow> }): Scored {
   const peer = peerFor(p, table);
   const age = ageDays(asOf, p.listed_at);
   const growthPct = p.change_7d === null ? 0 : clamp(p.change_7d, MODEL.growth_floor, MODEL.growth_cap);
@@ -265,8 +310,11 @@ export function score(p: SnapshotProtocol, asOf: string, table: { global: number
   const ageForModel = age ?? MODEL.unknown_age_days;
   const maturityMult = MODEL.maturity_floor + MODEL.maturity_range * (1 - Math.exp(-ageForModel / MODEL.maturity_days));
   const chainMult = 1 + MODEL.chain_step * Math.min(Math.max(p.chains.length - 1, 0), MODEL.chain_cap);
-  const implied = Math.max(1, Math.round(p.tvl_usd * peer.multiple * growthMult * maturityMult * chainMult));
-  return { p, implied, peerMultiple: peer.multiple, peerPeers: peer.peers, peerBasis: peer.basis, growthPct, growthMult, maturityMult, chainMult, age };
+  const base = p.tvl_usd * growthMult * maturityMult * chainMult;
+  const implied = Math.max(1, Math.round(base * peer.multiple));
+  const impliedLow = Math.max(1, Math.min(implied, Math.round(base * peer.low)));
+  const impliedHigh = Math.max(implied, Math.round(base * peer.high));
+  return { p, implied, impliedLow, impliedHigh, peerMultiple: peer.multiple, peerLow: peer.low, peerHigh: peer.high, peerPeers: peer.peers, peerBasis: peer.basis, growthPct, growthMult, maturityMult, chainMult, age };
 }
 
 /** Why a below-floor row is an early signal, or null. */
@@ -290,7 +338,7 @@ function confidence(s: Scored): 'high' | 'medium' | 'low' {
 }
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
-export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; scored: Scored[]; table: { global: number; byCategory: Map<string, PeerRow> } } {
+export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; scored: Scored[]; table: { global: number; globalLow: number; globalHigh: number; byCategory: Map<string, PeerRow> } } {
   const table = peerTable(snapshot);
   const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
   const watch = new Set(snapshot.watchlist);
@@ -326,8 +374,12 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; scored: Sco
     token_status: 'pre-token' as const,
     age_days: s.age,
     implied_value_usd: s.implied,
+    implied_low_usd: s.impliedLow,
+    implied_high_usd: s.impliedHigh,
     model: {
       peer_multiple: s.peerMultiple,
+      peer_low_multiple: s.peerLow,
+      peer_high_multiple: s.peerHigh,
       peer_peers: s.peerPeers,
       peer_basis: s.peerBasis,
       growth_pct: round4(s.growthPct),
@@ -514,7 +566,11 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     age_days: s.age,
     listed_at: s.p.listed_at,
     implied_value_usd: s.implied,
+    implied_low_usd: s.impliedLow,
+    implied_high_usd: s.impliedHigh,
     peer_multiple: s.peerMultiple,
+    peer_low_multiple: s.peerLow,
+    peer_high_multiple: s.peerHigh,
     peer_peers: s.peerPeers,
     peer_basis: s.peerBasis,
     growth_multiplier: round4(s.growthMult),
@@ -599,6 +655,7 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
     if (steps.length < 3 || steps.length > 12) return `${r.slug} has ${steps.length} farm steps`;
     for (const s of steps) if (s.length < 20 || s.length > 600) return `${r.slug} has a farm step of ${s.length} characters`;
     if (!Number.isSafeInteger(r.implied_value_usd) || r.implied_value_usd <= 0 || r.implied_value_usd > 100_000_000_000_000) return `${r.slug} has implied value ${r.implied_value_usd}`;
+    if (!(r.implied_low_usd >= 1 && r.implied_low_usd <= r.implied_value_usd && r.implied_high_usd >= r.implied_value_usd)) return `${r.slug} has a broken value band ${r.implied_low_usd}..${r.implied_high_usd}`;
   }
   return null;
 }
